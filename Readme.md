@@ -71,3 +71,13 @@ system tray icon (closing the window is not enough) and reopen it.
 With the Microsoft Store install of Claude Desktop the config file is at
 `%LOCALAPPDATA%\Claude-Data\claude_<id>\claude_desktop_config.json` and the MCP logs are in
 `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Local\Claude\logs\mcp-server-sceneforge-blender.log`.
+
+
+### Useful links and information
+
+- Blender 5.3.1 is used in docker mode
+- Official blender mcp version v1.0.3 is used
+- Find more information in
+  - https://www.blender.org/lab/mcp-server/
+  - https://aztech3d.com/en/guides/blender-official-mcp-setup/
+  - https://projects.blender.org/lab/blender_mcp.git
