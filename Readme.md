@@ -40,6 +40,7 @@ docker exec blender-mcp-service python3 /app/test_mcp.py --export
 ```
 -->
 
+### Test docker build
 Test the official Blender Lab MCP server (scene info, then a USD export to `output/test.usdc`):
 
 ```
@@ -47,6 +48,7 @@ docker exec blender-mcp-service python3 /app/test_lab_mcp.py
 docker exec blender-mcp-service python3 /app/test_lab_mcp.py --export
 ```
 
+### Configure Claude Desktop
 Claude Desktop (`claude_desktop_config.json`), runs the MCP server inside the container:
 
 ```json
