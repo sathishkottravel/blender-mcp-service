@@ -1,8 +1,24 @@
-Blender MCP Service + Docker
+# Blender MCP Service + Docker
+
+### Claude prompts used with Blender MCP for testing
+```
+Create a simple low poly living room with a sofa and coffee table. Export the entire scene to /output/living-room.usdc. using blender
+```
+
+```
+Can you render it, in a nice angle
+```
+
 
 ```
 docker build -t blender-mcp-service .
 ```
+
+### Resuting image
+
+<p align="center">
+  <img src="docs/living-room-render.png" alt="Living room render">
+</p>
 
 ```
 docker run -d --name blender-mcp-service --shm-size=512m -v "${PWD}/output:/output" blender-mcp-service
