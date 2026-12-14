@@ -1,24 +1,30 @@
 # Blender MCP Service + Docker
 
+A Docker-based Blender MCP service for controlling Blender from AI clients and exporting scenes as USD files.
+
+
 ### Claude prompts used with Blender MCP for testing
+
 ```
-Create a simple low poly living room with a sofa and coffee table. Export the entire scene to /output/living-room.usdc. using blender
+Create a simple low poly living room with a sofa and coffee table. 
+Export the entire scene to /output/living-room.usdc. using blender
 ```
 
 ```
-Can you render it, in a nice angle
+Can you render it, in a nice angle?
 ```
 
-
-```
-docker build -t blender-mcp-service .
-```
-
-### Resuting image
+### Result
 
 <p align="center">
   <img src="docs/living-room-render.png" alt="Living room render">
 </p>
+
+### Startup Docker
+
+```
+docker build -t blender-mcp-service .
+```
 
 ```
 docker run -d --name blender-mcp-service --shm-size=512m -v "${PWD}/output:/output" blender-mcp-service
@@ -34,6 +40,7 @@ docker exec blender-mcp-service python3 /app/test_mcp.py --export
 ```
 -->
 
+### Test docker build
 Test the official Blender Lab MCP server (scene info, then a USD export to `output/test.usdc`):
 
 ```
@@ -41,6 +48,7 @@ docker exec blender-mcp-service python3 /app/test_lab_mcp.py
 docker exec blender-mcp-service python3 /app/test_lab_mcp.py --export
 ```
 
+### Configure Claude Desktop
 Claude Desktop (`claude_desktop_config.json`), runs the MCP server inside the container:
 
 ```json
