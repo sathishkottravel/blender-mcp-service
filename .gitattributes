@@ -1,2 +1,4 @@
 # Shell scripts run inside Linux containers: always LF, even on Windows checkouts.
 *.sh text eol=lf
+# Fake commands for the deploy script tests: bash scripts without an extension.
+deploy/cloud-run/tests/stubs/* text eol=lf

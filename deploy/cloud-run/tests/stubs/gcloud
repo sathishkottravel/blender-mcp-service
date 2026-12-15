@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Fake gcloud for offline tests. Logs its argv to $STUB_LOG and keeps state
+# (existing resources, secret versions) as files under $STUB_STATE.
+set -euo pipefail
+source "$(dirname "$0")/common.sh"
+stub_log gcloud "$@"
+stub_should_fail gcloud "$@"
+
+args=" $* "
+state=$STUB_STATE
+
+# Value of --flag <value> or --flag=<value>.
+flag() {
+    local name=$1 prev="" a
+    for a in "${ARGV[@]}"; do
+        if [[ $prev == "$name" ]]; then printf '%s' "$a"; return 0; fi
+        if [[ $a == "$name="* ]]; then printf '%s' "${a#*=}"; return 0; fi
+        prev=$a
+    done
+    return 1
+}
+ARGV=("$@")
+
+case "$args" in
+    *" artifacts repositories describe "*) [[ -e $state/repo ]] ;;
+    *" artifacts repositories create "*) touch "$state/repo" ;;
+    *" artifacts docker images describe "*) [[ -e $state/image ]] ;;
+    *" storage buckets describe "*) [[ -e $state/bucket ]] ;;
+    *" storage buckets create "*) touch "$state/bucket" ;;
+    *" projects describe "*) echo 123456789 ;;
+    *" secrets describe "*) [[ -d $state/secret-$3 ]] ;;
+    *" secrets create "*) mkdir -p "$state/secret-$3" ;;
+    *" secrets versions access "*)
+        id=$(flag --secret)
+        last=$(ls "$state/secret-$id" 2>/dev/null | sort -n | tail -n 1)
+        [[ -n $last ]] || exit 1
+        cat "$state/secret-$id/$last"
+        ;;
+    *" secrets versions add "*)
+        id=$4
+        [[ -d $state/secret-$id ]] || exit 1
+        n=$(($(ls "$state/secret-$id" | wc -l) + 1))
+        cat >"$state/secret-$id/$n"
+        echo "Created version [$n] of the secret [$id]." >&2
+        ;;
+    *" secrets versions describe "*)
+        id=$(flag --secret)
+        ls "$state/secret-$id" | sort -n | tail -n 1
+        ;;
+    *" run deploy "*)
+        # The script deletes its temp file afterwards: keep a copy to inspect.
+        cp "$(flag --env-vars-file)" "$state/env-vars.yaml"
+        echo "$(flag --env-vars-file)" >"$state/env-vars-path"
+        ;;
+    *" run services describe "*) echo "https://sceneforge-blender-test.a.run.app" ;;
+    *" auth print-identity-token "*) echo "identity-token" ;;
+    *) ;;
+esac

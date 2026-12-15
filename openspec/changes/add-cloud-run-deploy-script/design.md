@@ -66,6 +66,7 @@ A single `deploy/cloud-run/.env` holds both kinds of values, so there is one fil
 | `CLOUDRUN_MIN_INSTANCES` / `CLOUDRUN_MAX_INSTANCES` / `CLOUDRUN_CONCURRENCY` | `0` / `1` / `1` |
 | `CLOUDRUN_TIMEOUT` | `900` |
 | `CLOUDRUN_ALLOW_UNAUTHENTICATED` | `true` (the app checks `X-API-Key`) |
+| `CLOUDRUN_HEALTH_TIMEOUT` | `300` seconds of `/health` retries after deploy |
 
 Considered: two files (`deploy.env` + `service.env`) — cleaner split, but two files to keep in sync per environment.
 
@@ -78,7 +79,7 @@ Secret ids are derived from the key and prefixed with the service name (`scenefo
 ### 5. Plain variables through `--env-vars-file`, secrets through `--set-secrets` with pinned versions
 
 - `--set-env-vars` splits on commas, which breaks values like `API_KEYS`-style lists; `--env-vars-file` takes a YAML map. The script writes one to a temp file, each value single-quoted with `'` doubled, and removes it in an `EXIT` trap. `--env-vars-file` replaces all plain variables, which gives the "`.env` is the source of truth" behavior in the spec. Console edits are then overwritten by the next deploy; the README says to change `.env` instead.
-- Secrets: `gcloud secrets versions access latest` is compared with the `.env` value in memory; when different (or missing), `printf '%s' "$value" | gcloud secrets versions add <id> --data-file=-` adds a version without a trailing newline and without putting the value in argv. The script then reads the latest version number (`gcloud secrets versions list --sort-by=~name --limit=1 --format='value(name)'`) and deploys with `KEY=<id>:<number>`. Pinning means a revision always runs with the secret it was deployed with, and rotating a secret is an explicit redeploy (Cloud Run reads `latest` only at instance start, which would make running instances inconsistent).
+- Secrets: `gcloud secrets versions access latest` is compared with the `.env` value in memory; when different (or missing), `printf '%s' "$value" | gcloud secrets versions add <id> --data-file=-` adds a version without a trailing newline and without putting the value in argv. The script then reads the latest version number (`gcloud secrets versions describe latest --format='value(name.basename())'`, which resolves the `latest` alias to the number it was just compared against) and deploys with `KEY=<id>:<number>`. Pinning means a revision always runs with the secret it was deployed with, and rotating a secret is an explicit redeploy (Cloud Run reads `latest` only at instance start, which would make running instances inconsistent).
 - `--set-secrets` replaces all secret references, consistent with the plain variables.
 
 ### 6. Provisioning: describe, then create if missing
@@ -87,7 +88,7 @@ Each resource is checked with a `describe` call (output discarded) and created o
 
 ### 7. Deploy command
 
-Same settings as the Readme's step 8, built as a bash array (no `eval`), plus `--env-vars-file`, `--set-secrets`, `--labels version=...` and `--service-account`. On Windows Git Bash, MSYS rewrites arguments that look like POSIX paths (`mount-path=/output`, `httpGet.path=/health`) for native programs; the script exports `MSYS_NO_PATHCONV=1` and `MSYS2_ARG_CONV_EXCL='*'`, and converts its own temp file path with `cygpath -w` when `cygpath` exists. All gcloud calls get `--project` and `--quiet` explicitly rather than relying on `gcloud config`.
+Same settings as the Readme's step 8, built as a bash array (no `eval`), plus `--env-vars-file`, `--set-secrets` (or `--clear-secrets` when there are none), `--update-labels version=...` (keeps labels added elsewhere) and `--service-account`. On Windows Git Bash, MSYS rewrites arguments that look like POSIX paths (`mount-path=/output` → `mount-path=C:/Program Files/Git/output`, same for `httpGet.path=/health`) for native programs. Turning conversion off entirely (`MSYS_NO_PATHCONV=1` or `MSYS2_ARG_CONV_EXCL='*'`) breaks gcloud, because its own bash wrapper passes POSIX paths to `python.exe`. So the script excludes only the two affected argument prefixes, `MSYS2_ARG_CONV_EXCL='httpGet.path=;volume='`; its temp file path (`/tmp/...`) is still converted automatically. In Git Bash, gcloud's wrapper also picks the Microsoft Store `python3` stub. When `CLOUDSDK_PYTHON` is unset and the SDK ships `platform/bundledpython/python.exe`, the script sets `CLOUDSDK_PYTHON` to it (no effect on Linux/macOS). All gcloud calls get `--project` and `--quiet` explicitly rather than relying on `gcloud config` (the local default project and region differ from the deploy target).
 
 ### 8. Script structure
 
@@ -101,7 +102,9 @@ Same settings as the Readme's step 8, built as a bash array (no `eval`), plus `-
 - [Dirty-tree images accumulate in the registry] → Warning on dirty builds; cleanup policies on the repository are a possible follow-up.
 - [`git` not available or not a repo (e.g. source tarball)] → Fall back to tag `<version>-nogit-<timestamp>` with a warning; `--tag` always works.
 - [bash 3.2 on stock macOS has no associative arrays] → Script checks `BASH_VERSINFO` and asks for bash 4+ (Homebrew bash).
-- [MSYS path conversion corrupts gcloud flags on Windows] → Disabled explicitly (Decision 7); covered by a manual test from Git Bash.
+- [MSYS path conversion corrupts gcloud flags on Windows] → Excluded for the affected argument prefixes only (Decision 7); covered by a manual test from Git Bash.
+- [Dry run cannot know which resources exist without calling gcloud] → Dry run makes no gcloud or docker calls at all (works offline, no auth); it prints the create commands marked "if missing" and placeholder secret versions.
+- [A long cold start makes `/health` fail right after deploy] → Retries for `CLOUDRUN_HEALTH_TIMEOUT` seconds (default 300).
 
 ## Migration Plan
 
