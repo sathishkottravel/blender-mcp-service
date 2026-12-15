@@ -1,0 +1,114 @@
+import asyncio
+import os
+from typing import Annotated
+
+import uvicorn
+from fastapi import Body, FastAPI, HTTPException
+from mcp.shared.exceptions import McpError
+from pydantic import BaseModel
+
+from chat_agent.agent import run_agent
+from chat_agent.auth import protected
+from chat_agent.mcp_client import BLENDER_CONTAINER, blender_session, list_tools
+
+app = FastAPI(
+    title="SceneForge chat agent",
+    # Keep the key entered with "Authorize" across page reloads.
+    swagger_ui_parameters={"persistAuthorization": True},
+)
+
+# One Blender scene in the container: handle one MCP session at a time.
+blender_lock = asyncio.Lock()
+
+
+class ChatRequest(BaseModel):
+    message: str
+
+
+# Sample prompts shown in the Swagger UI (/docs) "Examples" dropdown.
+CHAT_EXAMPLES = {
+    "inspect_scene": {
+        "summary": "Inspect the scene",
+        "description": "Read-only: Claude lists the objects through the Blender MCP.",
+        "value": {
+            "message": "What objects are in the Blender scene? "
+                       "List each with its type."
+        },
+    },
+    "add_and_export": {
+        "summary": "Add a cube and export USD",
+        "description": "Changes the scene and writes /output/chat-test.usdc "
+                       "(output/ on the host).",
+        "value": {
+            "message": "Add a red cube named ChatCube at (0, 3, 0), "
+                       "then export the scene to /output/chat-test.usdc"
+        },
+    },
+}
+
+
+@app.get("/health")
+async def health():
+    """Public liveness check; needs no API key and doesn't touch Blender."""
+    return {"status": "ok"}
+
+
+@app.get("/tools", dependencies=protected)
+async def tools():
+    """List the Blender MCP tools exposed by the Docker container."""
+    async with blender_lock:
+        tool_list = await list_tools()
+
+    return {
+        "container": BLENDER_CONTAINER,
+        "count": len(tool_list),
+        "tools": [
+            {"name": t["name"], "description": t["description"]}
+            for t in tool_list
+        ],
+    }
+
+
+@app.post("/chat", dependencies=protected)
+async def chat(
+    request: Annotated[ChatRequest, Body(openapi_examples=CHAT_EXAMPLES)],
+):
+    """Send a message to Claude, which drives Blender through the Docker MCP."""
+
+    async with blender_lock:
+        try:
+            async with blender_session() as session:
+                return await run_agent(request.message, session)
+        except Exception as exc:
+            mcp_error = find_mcp_error(exc)
+            if mcp_error is None:
+                raise
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Lost the Blender MCP connection to container "
+                    f"'{BLENDER_CONTAINER}': {mcp_error}. "
+                    f"Check `docker ps -a` and `docker logs {BLENDER_CONTAINER}` "
+                    f"(exit code 137 means out of memory)."
+                ),
+            ) from exc
+
+
+def find_mcp_error(exc: BaseException) -> McpError | None:
+    """Find an McpError, which anyio task groups may wrap in an ExceptionGroup."""
+    if isinstance(exc, McpError):
+        return exc
+    if isinstance(exc, BaseExceptionGroup):
+        for inner in exc.exceptions:
+            if (found := find_mcp_error(inner)) is not None:
+                return found
+    return None
+
+
+def run() -> None:
+    """Entry point for `uv run chat-agent`."""
+    uvicorn.run(
+        "chat_agent.main:app",
+        host=os.getenv("HOST", "127.0.0.1"),
+        port=int(os.getenv("PORT", "8000")),
+    )
