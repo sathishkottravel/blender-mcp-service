@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Fake curl for offline tests: answers /health unless STUB_FAIL starts with "curl".
+set -euo pipefail
+source "$(dirname "$0")/common.sh"
+stub_log curl "$@"
+stub_should_fail curl "$@"
+echo '{"status":"ok","mcp":"connected"}'

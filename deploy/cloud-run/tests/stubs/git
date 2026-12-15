@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Fake git for offline tests.
+#   STUB_GIT_SHA    short commit to report (default 09a3435)
+#   STUB_GIT_NONE   non-empty: behave like "not a git repository"
+#   STUB_GIT_DIRTY  non-empty: report uncommitted changes
+set -euo pipefail
+source "$(dirname "$0")/common.sh"
+stub_log git "$@"
+
+if [[ -n ${STUB_GIT_NONE-} ]]; then
+    echo "fatal: not a git repository" >&2
+    exit 128
+fi
+case " $* " in
+    *" rev-parse --short HEAD "*) echo "${STUB_GIT_SHA:-09a3435}" ;;
+    *" status --porcelain "*) [[ -z ${STUB_GIT_DIRTY-} ]] || echo " M chat-agent/src/chat_agent/main.py" ;;
+    *) ;;
+esac

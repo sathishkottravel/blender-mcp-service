@@ -3,3 +3,6 @@ output/*
 
 # Local secrets (e.g. for `docker run --env-file .env`)
 .env
+
+# Cloud Run deployment settings and secrets for deploy/cloud-run/deploy.sh
+deploy/cloud-run/.env

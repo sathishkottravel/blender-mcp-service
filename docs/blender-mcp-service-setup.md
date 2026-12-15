@@ -368,6 +368,8 @@ Recommended Cloud Run configuration:
 | Execution environment | Second generation (needed for Cloud Storage volumes) |
 | Architecture | Linux AMD64 |
 
+[`deploy/cloud-run/deploy.sh`](../deploy/cloud-run/README.md) does all of this from a `.env` file: it builds and pushes a versioned image, creates the repository, bucket and secrets when missing, and deploys with these settings. The manual commands below are kept as reference.
+
 ```bash
 # Push both images to Artifact Registry in the same region as the service
 docker tag sceneforge-chat-agent REGION-docker.pkg.dev/PROJECT/REPO/sceneforge-chat-agent:TAG

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Fake docker for offline tests: logs its argv and succeeds.
+set -euo pipefail
+source "$(dirname "$0")/common.sh"
+stub_log docker "$@"
+stub_should_fail docker "$@"
