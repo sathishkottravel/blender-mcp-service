@@ -6,9 +6,12 @@ Start the server first (`uv run chat-agent`), then:
     uv run python examples/chat_examples.py 1 2        # selected examples
     uv run python examples/chat_examples.py --list     # show the prompts
 
-Each example is checked three ways:
+All examples run in one session, so their files share one folder,
+/output/<session-id>/ (set SESSION_ID to reuse a session). Each example is
+checked three ways:
   1. MCP tool calls: the /chat response lists the Blender MCP tools Claude called.
-  2. File in Docker: `docker exec <container> ls -l /output/<file>` finds the output.
+  2. File in the session folder: the response's `files` lists it, and
+     `docker exec <container> ls -l <output_dir>/<file>` finds it.
   3. Scene in Docker: a direct MCP call to the container finds the new objects.
 """
 
@@ -19,10 +22,14 @@ import subprocess
 import sys
 import time
 import urllib.request
+import uuid
 
 from chat_agent.mcp_client import BLENDER_CONTAINER, blender_session
 
 CHAT_URL = os.getenv("CHAT_URL", "http://127.0.0.1:8000/chat")
+
+# One session for all examples: their outputs go to /output/<SESSION_ID>/.
+SESSION_ID = os.getenv("SESSION_ID") or str(uuid.uuid4())
 
 # Key for the X-API-Key header: CHAT_API_KEY, else the first key in API_KEYS
 # (.env is loaded by chat_agent.mcp_client). Not needed if auth is disabled.
@@ -40,20 +47,20 @@ EXAMPLES = [
         "prompt": "Add a red cube named ChatCube at (0, 3, 0), "
                   "then export the scene to /output/chat-test.usdc",
         "objects": ["ChatCube"],
-        "file": "/output/chat-test.usdc",
+        "file": "chat-test.usdc",
     },
     {
         "prompt": "Create a simple living room: a floor, a sofa named Sofa and a "
                   "coffee table named CoffeeTable in front of it. "
                   "Export the entire scene to /output/living-room.usdc",
         "objects": ["Sofa", "CoffeeTable"],
-        "file": "/output/living-room.usdc",
+        "file": "living-room.usdc",
     },
     {
         "prompt": "Add a UV sphere named ChatSphere at (0, -3, 1) and render a "
                   "thumbnail of the scene to /output/chat-render.png",
         "objects": ["ChatSphere"],
-        "file": "/output/chat-render.png",
+        "file": "chat-render.png",
     },
 ]
 
@@ -64,7 +71,7 @@ def send_chat(prompt: str) -> dict:
         headers["X-API-Key"] = CHAT_API_KEY
     request = urllib.request.Request(
         CHAT_URL,
-        data=json.dumps({"message": prompt}).encode(),
+        data=json.dumps({"message": prompt, "session_id": SESSION_ID}).encode(),
         headers=headers,
         method="POST",
     )
@@ -73,7 +80,12 @@ def send_chat(prompt: str) -> dict:
 
 
 def file_in_container(path: str) -> str | None:
-    """Return `ls -l` output if the file exists inside the container."""
+    """Return `ls -l` output if the file exists inside the container.
+
+    Only in docker-exec mode; in direct mode the agent's response is the check.
+    """
+    if not BLENDER_CONTAINER:
+        return "(direct mode: not checked)"
     result = subprocess.run(
         ["docker", "exec", BLENDER_CONTAINER, "ls", "-l", path],
         capture_output=True, text=True,
@@ -108,10 +120,15 @@ def run_example(number: int, example: dict) -> bool:
     checks.append((bool(tool_calls), f"MCP tool calls in Docker: {names}"))
 
     if example["file"]:
-        listing = file_in_container(example["file"])
+        path = f"{reply['output_dir']}/{example['file']}"
+        checks.append((
+            path in reply.get("files", []),
+            f"File in response: {path}" + ("" if path in reply.get("files", []) else " not listed"),
+        ))
+        listing = file_in_container(path)
         checks.append((
             listing is not None,
-            f"File in container: {listing or example['file'] + ' not found'}",
+            f"File in container: {listing or path + ' not found'}",
         ))
 
     if example["objects"]:
@@ -137,7 +154,8 @@ def main() -> None:
 
     selected = [int(arg) for arg in sys.argv[1:]] or range(1, len(EXAMPLES) + 1)
     print(f"Chat endpoint: {CHAT_URL}")
-    print(f"Blender container: {BLENDER_CONTAINER}")
+    print(f"Blender container: {BLENDER_CONTAINER or '(direct mode)'}")
+    print(f"Session: {SESSION_ID} (outputs in /output/{SESSION_ID}/)")
 
     results = {n: run_example(n, EXAMPLES[n - 1]) for n in selected}
 

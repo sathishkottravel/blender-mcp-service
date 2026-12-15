@@ -1,14 +1,16 @@
 import asyncio
 import os
+import uuid
 from typing import Annotated
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Response
 from mcp.shared.exceptions import McpError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from chat_agent.agent import run_agent
 from chat_agent.auth import protected
+from chat_agent.session_outputs import UUID_PATTERN
 from chat_agent.mcp_client import (
     BLENDER_CONTAINER,
     MCP_MODE,
@@ -30,6 +32,15 @@ blender_lock = asyncio.Lock()
 
 class ChatRequest(BaseModel):
     message: str
+    session_id: str | None = Field(
+        default=None,
+        pattern=UUID_PATTERN,
+        description=(
+            "Session to continue: outputs go to /output/<session_id>/. "
+            "Omit it to start a new session; the response returns its id."
+        ),
+        examples=["3f1c2d9e-8b7a-4c6d-9e0f-1a2b3c4d5e6f"],
+    )
 
 
 # Sample prompts shown in the Swagger UI (/docs) "Examples" dropdown.
@@ -43,12 +54,22 @@ CHAT_EXAMPLES = {
         },
     },
     "add_and_export": {
-        "summary": "Add a cube and export USD",
-        "description": "Changes the scene and writes /output/chat-test.usdc "
-                       "(output/ on the host).",
+        "summary": "Add a cube and export USD (new session)",
+        "description": "Changes the scene and writes chat-test.usdc to a new "
+                       "session folder, /output/<session_id>/ (output/ on the "
+                       "host). The response returns the session_id.",
         "value": {
             "message": "Add a red cube named ChatCube at (0, 3, 0), "
                        "then export the scene to /output/chat-test.usdc"
+        },
+    },
+    "render_in_session": {
+        "summary": "Render a thumbnail (continue a session)",
+        "description": "Renders preview.png into an existing session's folder. "
+                       "Replace session_id with one from an earlier response.",
+        "value": {
+            "message": "Render a thumbnail of the scene to /output/preview.png",
+            "session_id": "3f1c2d9e-8b7a-4c6d-9e0f-1a2b3c4d5e6f",
         },
     },
 }
@@ -89,12 +110,18 @@ async def tools():
 async def chat(
     request: Annotated[ChatRequest, Body(openapi_examples=CHAT_EXAMPLES)],
 ):
-    """Send a message to Claude, which drives Blender through the Docker MCP."""
+    """Send a message to Claude, which drives Blender through the Docker MCP.
+
+    Outputs go to /output/<session_id>/. Pass the session_id from an earlier
+    response to keep writing to the same folder.
+    """
+
+    session_id = (request.session_id or str(uuid.uuid4())).lower()
 
     async with blender_lock:
         try:
             async with blender_session() as session:
-                return await run_agent(request.message, session)
+                return await run_agent(request.message, session, session_id)
         except Exception as exc:
             mcp_error = find_mcp_error(exc)
             if mcp_error is None:

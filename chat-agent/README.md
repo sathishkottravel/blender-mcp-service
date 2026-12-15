@@ -10,6 +10,7 @@ chat-agent/
 ├── uv.lock                 # locked dependency versions (commit this)
 ├── examples/
 │   └── chat_examples.py    # example prompts, checked against the Docker MCP
+├── tests/                  # pytest tests with a fake MCP session and Claude client
 ├── .python-version         # Python 3.13
 ├── .env.example            # template for .env (committed)
 ├── .env                    # local settings and secrets (git-ignored)
@@ -19,6 +20,7 @@ chat-agent/
         ├── main.py         # FastAPI app (`app`) and `run()` entry point
         ├── auth.py         # API key check (X-API-Key header)
         ├── agent.py        # Claude tool-calling loop over MCP tools
+        ├── session_outputs.py  # per-session folders under /output, render copies
         └── mcp_client.py   # how to start the Blender MCP stdio server
 ```
 
@@ -143,22 +145,47 @@ curl -X POST http://127.0.0.1:8000/chat \
   -d '{"message": "Create a cube and export the scene to /output/cube.usdc"}'
 ```
 
-The response contains Claude's answer and every Blender MCP tool call made in the Docker container:
+The response contains the session, the files in its output folder, Claude's answer and every Blender MCP tool call made in the Docker container:
 
 ```json
 {
-  "answer": "Added a cube and exported the scene to /output/cube.usdc.",
+  "session_id": "3f1c2d9e-8b7a-4c6d-9e0f-1a2b3c4d5e6f",
+  "output_dir": "/output/3f1c2d9e-8b7a-4c6d-9e0f-1a2b3c4d5e6f",
+  "files": ["/output/3f1c2d9e-8b7a-4c6d-9e0f-1a2b3c4d5e6f/cube.usdc"],
+  "answer": "Added a cube and exported the scene to /output/3f1c2d9e-…/cube.usdc.",
   "tool_calls": [
     { "tool": "execute_blender_code", "arguments": { "code": "..." }, "is_error": false }
   ]
 }
 ```
 
+### Sessions and output folders
+
+Everything a session writes goes to its own folder, `/output/<session_id>/` (`output/<session_id>/` on the host; `gs://<bucket>/<session_id>/` on Cloud Run).
+
+- Leave out `session_id` to start a new session; the response returns its id.
+- Send that `session_id` with the next message to keep writing to the same folder, e.g. "create a living room", then "render a thumbnail":
+
+  ```powershell
+  Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/chat `
+    -Headers @{ "X-API-Key" = "<your-key>" } -ContentType "application/json" `
+    -Body '{"message": "Render a thumbnail to /output/preview.png", "session_id": "3f1c2d9e-8b7a-4c6d-9e0f-1a2b3c4d5e6f"}'
+  ```
+
+- `session_id` must be a UUID (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`); anything else gets `422`.
+- A path you name under `/output` keeps its file name inside the session folder: "export to /output/cube.usdc" writes `/output/<session_id>/cube.usdc`.
+- `files` lists everything in the session folder after the request, including subfolders such as `textures/`.
+- **Renders:** the Blender Lab render tools (`render_thumbnail_to_path`, `render_viewport_to_path`) keep only the file name and save into Blender's temporary folder. After each successful render, the agent copies the file into the session folder and tells Claude where it went. The tool call in the response shows it as `"saved_to"`; if the copy fails, the call has `"is_error": true` and an `"error"` message.
+- A session is only a folder. The Blender scene is still shared by all sessions and stays in memory between requests.
+- Nothing deletes old session folders.
+
+> **Changed:** files used to be written to the root of `/output`. Read the paths from `output_dir` or `files` instead of fixed `/output/<file>` paths.
+
 How a request flows:
 
 1. `/chat` opens an MCP session with `docker exec -i blender-mcp-service /opt/blender-lab-mcp/bin/blender-mcp` (`mcp_client.blender_session()`).
 2. `list_tools()` converts the container's MCP tools into Claude tool definitions.
-3. Claude is called with a Blender system prompt and those tools. Every `tool_use` is executed in the container with `session.call_tool()`, and text and image results go back to Claude.
+3. The session folder `/output/<session_id>/` is created in the container, and Claude is called with a Blender system prompt naming that folder, plus those tools. Every `tool_use` is executed in the container with `session.call_tool()`, and text and image results go back to Claude. Renders are copied into the session folder.
 4. The loop ends when Claude finishes, or fails after `AGENT_TOOL_CALL_LIMIT` turns.
 
 Requests are handled one at a time, because they all share one Blender scene. The server log prints each `MCP tool call: <name>`.
@@ -168,7 +195,7 @@ Requests are handled one at a time, because they all share one Blender scene. Th
 `examples/chat_examples.py` sends example prompts to `/chat`. It then confirms each one ran through the Blender MCP server in Docker:
 
 1. **MCP tool calls:** the `/chat` response lists the Blender MCP tools Claude called in the container.
-2. **File in Docker:** `docker exec blender-mcp-service ls -l /output/<file>` finds the exported file.
+2. **File in the session folder:** the response's `files` lists it, and `docker exec blender-mcp-service ls -l /output/<session_id>/<file>` finds it. All examples run in one session (set `SESSION_ID` to reuse one).
 3. **Scene in Docker:** a direct MCP call to the container finds the objects the prompt asked for.
 
 | # | Prompt | Checks |
@@ -198,7 +225,8 @@ Answer (8s):
 The scene is exported to /output/chat-test.usdc. A cube named ChatCube was already there, so I didn't add a second one ...
 
   [PASS] MCP tool calls in Docker: get_objects_summary, get_object_detail_summary, execute_blender_code, execute_blender_code
-  [PASS] File in container: -rwxr-xr-x 1 root root 4253 Dec 15 09:58 /output/chat-test.usdc
+  [PASS] File in response: /output/3f1c2d9e-8b7a-4c6d-9e0f-1a2b3c4d5e6f/chat-test.usdc
+  [PASS] File in container: -rwxr-xr-x 1 root root 4253 Dec 15 09:58 /output/3f1c2d9e-8b7a-4c6d-9e0f-1a2b3c4d5e6f/chat-test.usdc
   [PASS] Objects in container scene: ChatCube
 ```
 
@@ -206,7 +234,7 @@ Notes:
 
 - The scene stays in Blender's memory between requests, so the examples build on each other. Reset it with `docker restart blender-mcp-service`.
 - Example 4 renders with software OpenGL, which needs memory. With Docker limited to about 1.5 GB, rendering after example 3's living room got the container OOM-killed (exit code 137), and `/chat` returned `502 Lost the Blender MCP connection`. On a fresh scene it passed in about 2 minutes. With about 4 GB, all four examples passed in a row, with peak memory around 1.8 GiB. Give Docker 4 GB or more (Docker Desktop → Settings → Resources, or `memory=` in `%UserProfile%\.wslconfig` with the WSL 2 backend), matching the planned Cloud Run memory.
-- The Blender Lab `render_thumbnail_to_path` tool may save to a temporary folder rather than the path you give it. Claude usually notices and copies the file to `/output`.
+- The Blender Lab render tools save to a temporary folder rather than the path you give them; the agent copies the render into the session folder (see [Sessions and output folders](#sessions-and-output-folders)).
 
 ## Running in the same container as Blender (Cloud Run)
 
@@ -226,6 +254,14 @@ $env:CHAT_URL = "http://127.0.0.1:8080/chat"
 $env:BLENDER_CONTAINER = "sceneforge-chat-agent"   # for the docker exec checks
 uv run python examples/chat_examples.py
 ```
+
+## Tests
+
+```powershell
+uv run pytest
+```
+
+The tests use a fake MCP session and a fake Claude client, so they need neither Blender, Docker nor an API key. The code the agent runs in Blender for session folders is executed with plain Python against temporary folders.
 
 ## Managing dependencies
 
