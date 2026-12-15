@@ -1,3 +1,8 @@
+# Blender + Blender Lab MCP image, for local use (the chat agent connects with
+# `docker exec`). Dockerfile.cloudrun builds FROM this image and adds the chat
+# agent for Cloud Run; build this one first:
+#   docker build -t blender-mcp-service .
+#   docker build -f Dockerfile.cloudrun -t sceneforge-chat-agent .
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive

@@ -301,29 +301,94 @@ Once the above works, the container becomes the foundation for a separately depl
 
 ```mermaid
 flowchart TD
-    A[SceneForge Studio web application] -->|Authenticated HTTPS / MCP| B
-    subgraph CR[Cloud Run — Blender service]
-        B[FastAPI + OpenTelemetry] --> C[MCP server — localhost]
-        C --> D[Blender + Xvfb + Mesa]
+    A[SceneForge Studio web application] -->|HTTPS + X-API-Key| B
+    subgraph CR[Cloud Run — one container, only $PORT exposed]
+        B[FastAPI chat agent] -->|stdio child process| C[Blender Lab MCP server]
+        C -->|localhost:9876| D[Blender + Xvfb + Mesa]
     end
-    D --> E[Cloud Storage — USD assets]
-    B --> F[Existing OpenTelemetry server]
+    B --> G[Claude API]
+    D --> E[Cloud Storage — /output volume]
 ```
 
-Suggested initial Cloud Run configuration:
+### Container strategy
+
+The chat agent (`chat-agent/`), the Blender Lab MCP server and Blender run in **one container**, and only FastAPI is exposed:
+
+- **Security:** Cloud Run sends traffic only to `$PORT` (8080). Blender's bridge (9876) can run arbitrary Python. It and the MCP server stay on localhost inside the instance, and the API key check guards the only entry point.
+- **Simplicity:** the agent starts the MCP server as a child process (*direct mode*, `BLENDER_CONTAINER=` empty), with no network hop and no `docker exec`.
+- **State:** one instance owns one in-memory Blender scene, so use concurrency 1 and maximum instances 1. The scene is lost when the instance stops; persist results to Cloud Storage.
+
+Alternatives, for later:
+
+| Option | Choose it when | Trade-off |
+|---|---|---|
+| Cloud Run sidecars: FastAPI ingress container plus a Blender container running `blender-mcp --transport http --host 127.0.0.1` | Agent and Blender need separate images or release cycles | Two images; startup ordering; memory split between containers |
+| Two Cloud Run services: public agent → internal Blender service | Several clients share Blender, or they must scale separately | The MCP HTTP transport has no auth (needs IAM or a proxy); two cold starts; more latency |
+| Compute Engine VM, GKE or Cloud Run GPU | Long renders, GPU rendering, or an always-warm scene | Always-on or GPU cost |
+
+### Images
+
+| File | Image | Purpose |
+|---|---|---|
+| `Dockerfile` | `blender-mcp-service` | Blender + Blender Lab MCP; local use with `docker exec` |
+| `Dockerfile.cloudrun` | `sceneforge-chat-agent` | Builds `FROM` the image above and adds Python 3.13 (uv) and the chat agent; `entrypoint.sh` supervises Blender and FastAPI |
+
+`entrypoint.sh` starts Blender and waits for its bridge, then starts uvicorn on `0.0.0.0:$PORT`. If either process exits, the container exits, so Cloud Run replaces the instance. In this mode `/health` returns 503 while the Blender bridge is down. Use it for the startup probe.
+
+Build and run it locally the way Cloud Run would (Docker needs 4 GB of memory or more):
+
+```powershell
+docker build -t blender-mcp-service .
+docker build -f Dockerfile.cloudrun -t sceneforge-chat-agent .
+
+docker run -d --name sceneforge-chat-agent -p 8080:8080 `
+  -e ANTHROPIC_API_KEY=sk-ant-... -e CLAUDE_MODEL=claude-sonnet-5-5 `
+  -e API_KEYS=<key1>,<key2> `
+  -v "${PWD}/output:/output" --shm-size=512m sceneforge-chat-agent
+
+Invoke-RestMethod http://127.0.0.1:8080/health
+Invoke-RestMethod http://127.0.0.1:8080/tools -Headers @{ "X-API-Key" = "<key1>" }   # mcp_mode: direct
+```
+
+Don't pass `chat-agent/.env` with `--env-file` unless you also override `BLENDER_CONTAINER=`, `HOST=0.0.0.0` and `PORT=8080`. That file is for running on the host.
+
+### Deploy
+
+Recommended Cloud Run configuration:
 
 | Setting | Value |
 |---|---|
-| CPU | 2 vCPU |
-| Memory | 4 GB |
+| CPU | 2 vCPU, startup CPU boost |
+| Memory | 4 GiB (8 GiB for heavier renders) |
 | GPU | None |
 | Concurrency | 1 |
 | Maximum instances | 1 |
 | Minimum instances | 0 |
-| Request timeout | 300 seconds |
+| Request timeout | 900 seconds (a thumbnail render took about 2 minutes) |
+| Execution environment | Second generation (needed for Cloud Storage volumes) |
 | Architecture | Linux AMD64 |
 
-You will still need to add a thin authenticated HTTP or Streamable HTTP MCP interface, listening on `0.0.0.0:$PORT` (normally 8080), process supervision, readiness checks and persistent asset storage. The current Dockerfile is a local compatibility test, not yet a Cloud Run-ready HTTP service.
+```bash
+# Push both images to Artifact Registry in the same region as the service
+docker tag sceneforge-chat-agent REGION-docker.pkg.dev/PROJECT/REPO/sceneforge-chat-agent:TAG
+docker push REGION-docker.pkg.dev/PROJECT/REPO/sceneforge-chat-agent:TAG
+
+# Secrets live in Secret Manager, never in the image or plain env flags
+gcloud run deploy sceneforge-blender \
+  --image REGION-docker.pkg.dev/PROJECT/REPO/sceneforge-chat-agent:TAG \
+  --region REGION --port 8080 --cpu 2 --memory 4Gi --cpu-boost \
+  --concurrency 1 --min-instances 0 --max-instances 1 --timeout 900 \
+  --execution-environment gen2 \
+  --set-env-vars CLAUDE_MODEL=claude-sonnet-5-5 \
+  --set-secrets ANTHROPIC_API_KEY=anthropic-api-key:latest,API_KEYS=chat-api-keys:latest \
+  --add-volume name=output,type=cloud-storage,bucket=BUCKET \
+  --add-volume-mount volume=output,mount-path=/output \
+  --startup-probe httpGet.path=/health,initialDelaySeconds=5,periodSeconds=5,failureThreshold=24 \
+  --allow-unauthenticated
+```
+
+- **Access:** `--allow-unauthenticated` relies on the API keys. If only SceneForge Studio calls the service, prefer `--no-allow-unauthenticated` with IAM, so callers need an identity token as well.
+- **Outputs:** Cloud Run's filesystem lives in memory, so files written outside the `/output` Cloud Storage volume count against the memory limit.
 
 Keep Blender's raw execution socket private. Persist USD and dependent assets outside the container because Cloud Run instances are ephemeral. Do not rely on an in-memory Blender scene surviving across requests or instance restarts.
 
@@ -345,7 +410,9 @@ Repository separation:
 - [ ] Claude Desktop connects through Docker
 - [ ] Claude generates furnished room
 - [ ] Add OpenTelemetry instrumentation
-- [ ] Add FastAPI and deploy to Cloud Run
+- [x] Add FastAPI chat agent (`chat-agent/`)
+- [x] Cloud Run image: Blender + MCP + FastAPI in one container (`Dockerfile.cloudrun`)
+- [ ] Deploy to Cloud Run
 
 **Focus on steps 1–6 first.** No Claude API key is required for these tests. Enable OpenTelemetry in the MCP client as early as possible, using the existing collector; this sample does not yet include instrumentation.
 
