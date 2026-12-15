@@ -24,7 +24,7 @@ Can you render it, in a nice angle?
 
 Docker Desktop needs at least 4 GB of memory (Settings → Resources).
 
-#### Local: Blender container
+#### Local: Blender container + Claude Desktop
 
 1. Build the image.
    ```powershell
@@ -61,6 +61,21 @@ The same image that runs on Cloud Run. Only port 8080 is exposed.
      -e ANTHROPIC_API_KEY=<anthropic-key> `
      -e CLAUDE_MODEL=claude-sonnet-5-5 `
      -e API_KEYS=<key1>,<key2> `
+     sceneforge-chat-agent
+   ```
+
+   Or store the environment variables in a local `.env` file and use `--env-file`:
+
+   ```dotenv
+   ANTHROPIC_API_KEY=<anthropic-key>
+   CLAUDE_MODEL=claude-sonnet-5-5
+   API_KEYS=<key1>,<key2>
+   ```
+
+   ```powershell
+   docker run -d --name sceneforge-chat-agent -p 8080:8080 --shm-size=512m `
+     -v "${PWD}/output:/output" `
+     --env-file .env `
      sceneforge-chat-agent
    ```
 4. Wait until it's healthy (about 15 s).
