@@ -1,0 +1,24 @@
+[project]
+name = "chat-agent"
+version = "0.1.0"
+description = "FastAPI chat agent that drives Blender through the Blender MCP server"
+readme = "README.md"
+authors = [
+    { name = "SathishKottravel", email = "sathishkottravel@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "anthropic>=2.21.0",
+    "fastapi>=0.168.1",
+    "mcp>=1,<2",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "uvicorn[standard]>=0.57.0",
+]
+
+[project.scripts]
+chat-agent = "chat_agent.main:run"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
