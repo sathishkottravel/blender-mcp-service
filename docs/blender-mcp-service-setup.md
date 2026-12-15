@@ -251,6 +251,8 @@ If this works, you have demonstrated Blender scene manipulation and USD generati
 
 ## 7. Connect Claude Desktop — next step
 
+<p align="center"><img src="system/communication_layer.svg" alt="Claude Desktop and the FastAPI chat agent reach the Blender MCP server in the container over MCP stdio (docker exec); the MCP server talks to the Blender add-on on port 9876" width="480"></p>
+
 After the socket tests pass, add the official MCP server package to the container.
 
 Add the following to the Dockerfile before `CMD`:
@@ -391,6 +393,8 @@ gcloud run deploy sceneforge-blender \
 - **Outputs:** Cloud Run's filesystem lives in memory, so files written outside the `/output` Cloud Storage volume count against the memory limit.
 
 Keep Blender's raw execution socket private. Persist USD and dependent assets outside the container because Cloud Run instances are ephemeral. Do not rely on an in-memory Blender scene surviving across requests or instance restarts.
+
+<p align="center"><img src="system/frontend_backend.svg" alt="SceneForge Studio calls the SceneForge Blender Service over HTTPS with X-API-Key; the Blender service writes USD to Cloud Storage; OpenTelemetry is planned" width="480"></p>
 
 Repository separation:
 
