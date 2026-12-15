@@ -2,6 +2,20 @@
 
 A Docker-based Blender MCP service for controlling Blender from AI clients and exporting scenes as USD files.
 
+### Architecture
+
+<table>
+  <tr>
+    <th width="50%">Communication layer (local)</th>
+    <th width="50%">SceneForge frontend and backend</th>
+  </tr>
+  <tr>
+    <td><img src="docs/system/communication_layer.svg" alt="Claude Desktop and the FastAPI chat agent reach the Blender MCP server in the container over MCP stdio (docker exec); the MCP server talks to the Blender add-on on port 9876" width="100%"></td>
+    <td><img src="docs/system/frontend_backend.svg" alt="SceneForge Studio calls the SceneForge Blender Service over HTTPS with X-API-Key; the Blender service writes USD to Cloud Storage; OpenTelemetry is planned" width="100%"></td>
+  </tr>
+</table>
+
+More detail in the [setup guide](docs/blender-mcp-service-setup.md).
 
 ### Claude prompts used with Blender MCP for testing
 
