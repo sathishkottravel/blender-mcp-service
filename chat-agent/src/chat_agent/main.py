@@ -3,13 +3,20 @@ import os
 from typing import Annotated
 
 import uvicorn
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Response
 from mcp.shared.exceptions import McpError
 from pydantic import BaseModel
 
 from chat_agent.agent import run_agent
 from chat_agent.auth import protected
-from chat_agent.mcp_client import BLENDER_CONTAINER, blender_session, list_tools
+from chat_agent.mcp_client import (
+    BLENDER_CONTAINER,
+    MCP_MODE,
+    blender_session,
+    bridge_is_up,
+    describe_target,
+    list_tools,
+)
 
 app = FastAPI(
     title="SceneForge chat agent",
@@ -48,19 +55,28 @@ CHAT_EXAMPLES = {
 
 
 @app.get("/health")
-async def health():
-    """Public liveness check; needs no API key and doesn't touch Blender."""
+async def health(response: Response):
+    """Public health check for load balancers and Cloud Run probes.
+
+    In direct mode (Blender in this container), also checks that the Blender
+    bridge accepts connections, and returns 503 while it doesn't.
+    """
+    if MCP_MODE == "direct" and not await bridge_is_up():
+        response.status_code = 503
+        return {"status": "unavailable", "blender_bridge": "down"}
+
     return {"status": "ok"}
 
 
 @app.get("/tools", dependencies=protected)
 async def tools():
-    """List the Blender MCP tools exposed by the Docker container."""
+    """List the Blender MCP tools exposed by the Blender MCP server."""
     async with blender_lock:
         tool_list = await list_tools()
 
     return {
-        "container": BLENDER_CONTAINER,
+        "mcp_mode": MCP_MODE,
+        "container": BLENDER_CONTAINER or None,
         "count": len(tool_list),
         "tools": [
             {"name": t["name"], "description": t["description"]}
@@ -83,13 +99,18 @@ async def chat(
             mcp_error = find_mcp_error(exc)
             if mcp_error is None:
                 raise
+            if MCP_MODE == "docker-exec":
+                hint = (
+                    f"Check `docker ps -a` and `docker logs {BLENDER_CONTAINER}` "
+                    f"(exit code 137 means out of memory)."
+                )
+            else:
+                hint = "Check the container logs; Blender may have run out of memory."
             raise HTTPException(
                 status_code=502,
                 detail=(
-                    f"Lost the Blender MCP connection to container "
-                    f"'{BLENDER_CONTAINER}': {mcp_error}. "
-                    f"Check `docker ps -a` and `docker logs {BLENDER_CONTAINER}` "
-                    f"(exit code 137 means out of memory)."
+                    f"Lost the Blender MCP connection to {describe_target()}: "
+                    f"{mcp_error}. {hint}"
                 ),
             ) from exc
 

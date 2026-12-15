@@ -1,8 +1,13 @@
-"""Connection to the Blender Lab MCP server running inside the Docker container.
+"""Connection to the Blender Lab MCP server.
 
-The MCP server is a stdio process, started on demand with
-`docker exec -i <container> <command>`. It talks to the Blender add-on's bridge
-on localhost:9876 inside the container, so that port never leaves the container.
+The MCP server is a stdio process, started on demand for each session. It talks
+to the Blender add-on's bridge on localhost:9876, which never leaves the
+container. Two modes:
+
+- docker-exec (default, agent on the host): BLENDER_CONTAINER names the
+  container, and the server starts with `docker exec -i <container> <command>`.
+- direct (agent in the same container as Blender, e.g. Cloud Run): set
+  BLENDER_CONTAINER to an empty string, and <command> starts as a child process.
 """
 
 import asyncio
@@ -19,19 +24,47 @@ load_dotenv()
 
 # By default, start the Blender Lab MCP stdio server inside the running
 # "blender-mcp-service" container (see the repository README and Dockerfile).
-BLENDER_CONTAINER = os.getenv("BLENDER_CONTAINER", "blender-mcp-service")
+# An empty value (BLENDER_CONTAINER=) selects direct mode.
+BLENDER_CONTAINER = os.getenv("BLENDER_CONTAINER", "blender-mcp-service").strip()
 BLENDER_MCP_COMMAND = os.getenv(
     "BLENDER_MCP_COMMAND", "/opt/blender-lab-mcp/bin/blender-mcp"
 )
+MCP_MODE = "docker-exec" if BLENDER_CONTAINER else "direct"
 
-server_params = StdioServerParameters(
-    command="docker",
-    args=[
-        "exec", "-i",
-        BLENDER_CONTAINER,
-        *shlex.split(BLENDER_MCP_COMMAND)
-    ]
-)
+# Blender add-on bridge, checked by /health in direct mode.
+BLENDER_BRIDGE_HOST = os.getenv("BLENDER_BRIDGE_HOST", "127.0.0.1")
+BLENDER_BRIDGE_PORT = int(os.getenv("BLENDER_BRIDGE_PORT", "9876"))
+
+_command = shlex.split(BLENDER_MCP_COMMAND)
+
+if MCP_MODE == "docker-exec":
+    server_params = StdioServerParameters(
+        command="docker",
+        args=["exec", "-i", BLENDER_CONTAINER, *_command],
+    )
+else:
+    server_params = StdioServerParameters(command=_command[0], args=_command[1:])
+
+
+def describe_target() -> str:
+    """Human-readable description of where the MCP server runs."""
+    if MCP_MODE == "docker-exec":
+        return f"container '{BLENDER_CONTAINER}' (docker exec)"
+    return "this container (direct)"
+
+
+async def bridge_is_up(timeout: float = 2.0) -> bool:
+    """Whether the Blender add-on bridge accepts TCP connections."""
+    try:
+        _, writer = await asyncio.wait_for(
+            asyncio.open_connection(BLENDER_BRIDGE_HOST, BLENDER_BRIDGE_PORT),
+            timeout,
+        )
+    except (OSError, asyncio.TimeoutError):
+        return False
+    writer.close()
+    await writer.wait_closed()
+    return True
 
 
 @asynccontextmanager
@@ -72,7 +105,7 @@ async def main():
 
         # Discover available tools
         tools = await list_tools(session)
-        print(f"{len(tools)} tools from container '{BLENDER_CONTAINER}':")
+        print(f"{len(tools)} tools from {describe_target()}:")
         for tool in tools:
             print(" -", tool["name"])
 

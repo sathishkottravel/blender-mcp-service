@@ -1,2 +1,5 @@
 output/*
 !output/__init__.py
+
+# Local secrets (e.g. for `docker run --env-file .env`)
+.env

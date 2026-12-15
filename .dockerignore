@@ -1,0 +1,10 @@
+# Keep secrets, local environments and generated files out of the build context.
+.git
+.gitignore
+**/.env
+**/.venv
+**/__pycache__
+**/*.py[cod]
+output/
+docs/
+chat-agent/examples/

@@ -54,7 +54,8 @@ Copy-Item .env.example .env
 | `API_KEYS` | yes, while auth is on | — | Comma-separated keys accepted in the `X-API-Key` header |
 | `API_KEY_AUTH_ENABLED` | no | `true` | `false` disables the API key check (local development only) |
 | `AGENT_TOOL_CALL_LIMIT` | no | `20` | Maximum Claude turns per request |
-| `BLENDER_CONTAINER` | no | `blender-mcp-service` | Container that `docker exec` targets |
+| `BLENDER_CONTAINER` | no | `blender-mcp-service` | Container that `docker exec` targets. Empty selects direct mode (see below) |
+| `BLENDER_BRIDGE_HOST` / `BLENDER_BRIDGE_PORT` | no | `127.0.0.1` / `9876` | Blender bridge that `/health` checks in direct mode |
 | `BLENDER_MCP_COMMAND` | no | `/opt/blender-lab-mcp/bin/blender-mcp` | MCP stdio server inside the container |
 | `HOST` / `PORT` | no | `127.0.0.1` / `8000` | Bind address for `uv run chat-agent` |
 
@@ -204,8 +205,27 @@ The scene is exported to /output/chat-test.usdc. A cube named ChatCube was alrea
 Notes:
 
 - The scene stays in Blender's memory between requests, so the examples build on each other. Reset it with `docker restart blender-mcp-service`.
-- Example 4 renders with software OpenGL, which needs memory. With Docker limited to about 1.5 GB, rendering after example 3's living room got the container OOM-killed (exit code 137), and `/chat` returned `502 Lost the Blender MCP connection`. On a fresh scene it passed in about 2 minutes. Give Docker 4 GB or more (Docker Desktop → Settings → Resources, or `memory=` in `%UserProfile%\.wslconfig` with the WSL 2 backend), matching the planned Cloud Run memory.
+- Example 4 renders with software OpenGL, which needs memory. With Docker limited to about 1.5 GB, rendering after example 3's living room got the container OOM-killed (exit code 137), and `/chat` returned `502 Lost the Blender MCP connection`. On a fresh scene it passed in about 2 minutes. With about 4 GB, all four examples passed in a row, with peak memory around 1.8 GiB. Give Docker 4 GB or more (Docker Desktop → Settings → Resources, or `memory=` in `%UserProfile%\.wslconfig` with the WSL 2 backend), matching the planned Cloud Run memory.
 - The Blender Lab `render_thumbnail_to_path` tool may save to a temporary folder rather than the path you give it. Claude usually notices and copies the file to `/output`.
+
+## Running in the same container as Blender (Cloud Run)
+
+| Mode | `BLENDER_CONTAINER` | How the MCP server starts | Used for |
+|---|---|---|---|
+| docker-exec | container name (default `blender-mcp-service`) | `docker exec -i <container> blender-mcp` | Agent on the host (this README) |
+| direct | empty | `blender-mcp` as a child process | Agent inside the Blender container (`Dockerfile.cloudrun`) |
+
+In direct mode, `/health` returns 503 until the Blender bridge accepts connections. `GET /tools` reports the active `mcp_mode`.
+
+The repository root's `Dockerfile.cloudrun` builds the combined image, and `entrypoint.sh` runs Blender and this service together. Build, run and deploy steps are in [§8 of the setup guide](../docs/blender-mcp-service-setup.md#8-cloud-run-compatibility).
+
+To run the example prompts against that container, point the checks at it:
+
+```powershell
+$env:CHAT_URL = "http://127.0.0.1:8080/chat"
+$env:BLENDER_CONTAINER = "sceneforge-chat-agent"   # for the docker exec checks
+uv run python examples/chat_examples.py
+```
 
 ## Managing dependencies
 
