@@ -23,7 +23,7 @@
 ## 5. Integration checks
 
 - [x] 5.1 Run the agent locally against the `blender-mcp-service` container (docker-exec mode) with two requests in one session: an export, then "render a thumbnail"; verify `output/<session>/` on the host has the `.usdc` and the `.png`, and the response lists both in `files` with `saved_to` on the render call
-- [ ] 5.2 Deploy to Cloud Run with `deploy/cloud-run/deploy.sh` and repeat 5.1 through the service URL; verify the objects appear under `gs://<bucket>/<session>/` and a second session's `preview.png` does not overwrite the first
+- [x] 5.2 Deploy to Cloud Run with `deploy/cloud-run/deploy.sh` and repeat 5.1 through the service URL; verify the objects appear under `gs://<bucket>/<session>/` and a second session's `preview.png` does not overwrite the first
 
 ## Workflow follow-up
 

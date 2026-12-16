@@ -36,8 +36,8 @@
 ## 6. End-to-end verification
 
 - [x] 6.1 Run `bash deploy/cloud-run/tests/run-tests.sh` from Git Bash and from a Linux shell (e.g. WSL or a container); verify all tests pass in both
-- [ ] 6.2 Deploy to the real project with a filled-in `.env`: run `--dry-run`, then a full deploy; verify the Cloud Run console shows the plain variables and the secrets (pinned versions) under Variables & Secrets, the revision has the `version` label, `/health` returns 200 and a `/chat` request with an API key writes to the bucket
-- [ ] 6.3 Rerun the script without changes; verify it skips build and push, adds no secret versions and only creates a new revision; then redeploy a previous tag with `--skip-build --tag <tag>` to confirm rollback works
+- [x] 6.2 Deploy to the real project with a filled-in `.env`: run `--dry-run`, then a full deploy; verify the Cloud Run console shows the plain variables and the secrets (pinned versions) under Variables & Secrets, the revision has the `version` label, `/health` returns 200 and a `/chat` request with an API key writes to the bucket
+- [x] 6.3 Rerun the script without changes; verify it skips build and push, adds no secret versions and only creates a new revision; then redeploy a previous tag with `--skip-build --tag <tag>` to confirm rollback works
 
 ## Workflow follow-up
 
